@@ -94,6 +94,7 @@ a{color:inherit}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 @media (prefers-reduced-motion:reduce){ .hero::after,.hint::after{animation:none} }
 #code{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;mix-blend-mode:screen}
+
 .hud{position:absolute;z-index:1;top:calc(var(--pad) + 56px);right:var(--pad);margin:0;font:500 11px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(61,255,138,.78);text-align:right;white-space:pre;pointer-events:none;text-shadow:0 0 8px rgba(61,255,138,.4)}
 .hero.glitching .hud{color:#ff2d78;text-shadow:-1px 0 rgba(0,240,255,.9),1px 0 rgba(255,45,120,.9)}
 .hint{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:rgba(61,255,138,.85)}
@@ -1768,8 +1769,122 @@ footer a:hover{text-decoration:underline}
         g.fillText(glyph(p.hex), p.x, p.y);
       }
     }
+    drawNeon(g, now);
     g.restore();
     drawStar(g, now);
+  }
+  /* Neon lightning along the edges of whatever the dots draw.
+     Edges: each frame the lit dots are binned into 8 px cells; a dot is on an edge when one of
+     the cells around its own is empty, so the outline of a shape, or where light meets dark in a
+     picture. Strikes: every so often a bolt starts on an edge dot and races along the edge from
+     dot to dot (keeping roughly its direction, with a jagged wander), sometimes forking. It
+     flashes white-hot with a coloured glow, crackles (the jags are redrawn every frame) and
+     flickers, then fades. A bolt is a chain of dots, so it rides along if the shape moves. */
+  var NG = 32, ngHead = new Int32Array(1), ngNext = new Int32Array(N), ngCols = 1, ngRows = 1;   // coarse grid: finding neighbours
+  var FG = 8, fgCount = new Uint16Array(1), fgCols = 1, fgRows = 1;                             // fine grid: finding edges
+  var BOLTS = [], boltNext = 0, BOLT_COL = ['120,220,255', '120,220,255', '190,120,255', '255,60,170', '90,255,200'];
+  function neonLit(i) { return sz[i] > 0.6; }
+  function neonGrids() {
+    ngCols = Math.ceil(W / NG) + 1; ngRows = Math.ceil(H / NG) + 1;
+    fgCols = Math.ceil(W / FG) + 1; fgRows = Math.ceil(H / FG) + 1;
+    if (ngHead.length < ngCols * ngRows) ngHead = new Int32Array(ngCols * ngRows);
+    if (fgCount.length < fgCols * fgRows) fgCount = new Uint16Array(fgCols * fgRows);
+    ngHead.fill(-1); fgCount.fill(0);
+    for (var i = 0; i < N; i++) {
+      if (!neonLit(i)) continue;
+      var x = px[i], y = py[i];
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      var c = ((y / NG) | 0) * ngCols + ((x / NG) | 0); ngNext[i] = ngHead[c]; ngHead[c] = i;
+      var f = ((y / FG) | 0) * fgCols + ((x / FG) | 0); if (fgCount[f] < 65535) fgCount[f]++;
+    }
+  }
+  function onEdge(i) {
+    var cx = (px[i] / FG) | 0, cy = (py[i] / FG) | 0;
+    if (cx < 1 || cy < 1 || cx >= fgCols - 1 || cy >= fgRows - 1) return false;
+    var r = cy * fgCols + cx;
+    return !fgCount[r - 1] || !fgCount[r + 1] || !fgCount[r - fgCols] || !fgCount[r + fgCols] ||
+           !fgCount[r - fgCols - 1] || !fgCount[r - fgCols + 1] || !fgCount[r + fgCols - 1] || !fgCount[r + fgCols + 1];
+  }
+  // walk along the edge from dot i, up to n steps, heading (hx, hy); returns the chain of dots
+  function edgeWalk(i, hx, hy, n) {
+    var path = [i], seen = {}; seen[i] = 1;
+    for (var step = 0; step < n; step++) {
+      var h = path[path.length - 1], bx = px[h], by = py[h], best = -1, bs = -1e9;
+      var gcx = (bx / NG) | 0, gcy = (by / NG) | 0;
+      for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+        var gx = gcx + ox, gy = gcy + oy;
+        if (gx < 0 || gy < 0 || gx >= ngCols || gy >= ngRows) continue;
+        for (var j = ngHead[gy * ngCols + gx]; j >= 0; j = ngNext[j]) {
+          if (seen[j]) continue;
+          var dx = px[j] - bx, dy = py[j] - by, d = Math.sqrt(dx * dx + dy * dy);
+          if (d < 5 || d > 24 || !onEdge(j)) continue;
+          var sc = (dx * hx + dy * hy) / d - Math.abs(d - 12) / 30 + Math.random() * 0.55;   // keep going, but jagged
+          if (sc > bs) { bs = sc; best = j; }
+        }
+      }
+      if (best < 0 || bs < -0.35) break;
+      var ndx = px[best] - bx, ndy = py[best] - by, nd = Math.sqrt(ndx * ndx + ndy * ndy) || 1;
+      hx = hx * 0.55 + ndx / nd * 0.45; hy = hy * 0.55 + ndy / nd * 0.45;
+      var hl = Math.sqrt(hx * hx + hy * hy) || 1; hx /= hl; hy /= hl;
+      path.push(best); seen[best] = 1;
+    }
+    return path;
+  }
+  function strike(now) {
+    for (var tries = 0; tries < 60; tries++) {
+      var i = (Math.random() * N) | 0;
+      if (!neonLit(i) || py[i] < 0 || py[i] > (rain.bottom || H) || !onEdge(i)) continue;
+      var a = Math.random() * 6.283, path = edgeWalk(i, Math.cos(a), Math.sin(a), 22 + ((Math.random() * 26) | 0));
+      if (path.length < 6) continue;
+      var bolt = { path: path, t0: now, life: 380 + Math.random() * 380, c: BOLT_COL[(Math.random() * BOLT_COL.length) | 0], forks: [] };
+      // a fork or two off the main bolt, along the edge the other way
+      for (var f = 0; f < 2; f++) {
+        if (Math.random() < 0.55) {
+          var at = 2 + ((Math.random() * (path.length - 4)) | 0), p0 = path[at], p1 = path[at - 1];
+          var fx = px[p0] - px[p1], fy = py[p0] - py[p1], fl = Math.sqrt(fx * fx + fy * fy) || 1, sgn = Math.random() < 0.5 ? 1 : -1;
+          var fp = edgeWalk(p0, (fx / fl) * 0.4 - sgn * (fy / fl), (fy / fl) * 0.4 + sgn * (fx / fl), 6 + ((Math.random() * 10) | 0));
+          if (fp.length > 3) bolt.forks.push(fp);
+        }
+      }
+      BOLTS.push(bolt); return;
+    }
+  }
+  function boltLine(g, path, w, alpha, col, crackle, scale) {
+    g.strokeStyle = 'rgba(' + col + ',' + alpha.toFixed(3) + ')'; g.lineWidth = w * scale;
+    g.beginPath();
+    for (var j = 0; j < path.length; j++) {
+      var x = px[path[j]], y = py[path[j]];
+      if (j) {                                // a kink between each pair of dots: the crackle
+        var x0 = px[path[j - 1]], y0 = py[path[j - 1]], mx = (x0 + x) / 2, my = (y0 + y) / 2, dx = x - x0, dy = y - y0;
+        var off = (Math.random() - 0.5) * crackle; g.lineTo(mx - dy * off * 0.12, my + dx * off * 0.12);
+      }
+      if (j) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+  function drawNeon(g, now) {
+    neonGrids();
+    if (now > boltNext && BOLTS.length < (coarse ? 2 : 4)) { strike(now); boltNext = now + 120 + Math.random() * 420; }
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (var b = BOLTS.length - 1; b >= 0; b--) {
+      var B = BOLTS[b], age = (now - B.t0) / B.life;
+      if (age >= 1) { BOLTS.splice(b, 1); continue; }
+      // flash in, flicker, fade out; and drop the bolt where its dots have pulled apart (a shape morphing)
+      var env = (age < 0.08 ? age / 0.08 : 1 - Math.pow((age - 0.08) / 0.92, 1.6)) * (Math.random() < 0.18 ? 0.35 : 1);
+      var paths = [B.path].concat(B.forks);
+      for (var q = 0; q < paths.length; q++) {
+        var P = paths[q];
+        for (var j = 0; j + 1 < P.length; j++) {
+          var sx = px[P[j + 1]] - px[P[j]], sy = py[P[j + 1]] - py[P[j]];
+          if (sx * sx + sy * sy > 40 * 40) { P.length = j + 1; break; }
+        }
+        if (P.length < 2) continue;
+        var sc = q ? 0.6 : 1;                // forks are thinner
+        boltLine(g, P, 14, 0.12 * env, B.c, 9, sc);           // wide glow
+        boltLine(g, P, 5, 0.38 * env, B.c, 7, sc);            // inner glow
+        boltLine(g, P, 1.6, 0.95 * env, '255,255,255', 5, sc); // white-hot core
+      }
+    }
   }
   /* The cursor: a small shooting star. A bright point with a soft glow and a twinkling
      cross, trailing a tail of where it has been over the last quarter second, white-blue
