@@ -60,7 +60,12 @@ body::after{content:"";position:fixed;inset:0;z-index:5;pointer-events:none;
 
 .sheet{max-width:920px;margin:0 auto;padding:clamp(28px,5vw,56px) var(--pad) 40px}
 .meta{margin:0 0 18px;font-size:12px;color:var(--g-dim);letter-spacing:.02em}
-.head{display:grid;grid-template-columns:1fr auto;gap:12px 32px;align-items:end;padding-bottom:22px;border-bottom:1px dashed var(--rule)}
+.head{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr;gap:12px 32px;align-items:end;padding-bottom:22px;border-bottom:1px dashed var(--rule)}
+/* the portrait: the hub's intro clip of Jason, played as halftone dots */
+.portrait{grid-row:1 / span 2;margin:0;width:clamp(150px,19vw,200px);align-self:start}
+.portrait canvas{display:block;width:100%;aspect-ratio:3 / 4;background:#000;border:1px solid var(--rule);cursor:crosshair;touch-action:pan-y}
+.portrait figcaption{margin-top:6px;color:var(--g-dim);font-size:11px;letter-spacing:.06em;white-space:nowrap}
+.head .contact{align-self:start}
 h1{margin:0;font-family:var(--dot);font-variation-settings:"ROND" 100;font-weight:900;font-size:clamp(44px,8vw,88px);line-height:.9;
   color:var(--g);letter-spacing:.02em;text-shadow:0 0 18px rgba(61,255,138,.35)}
 .role{margin:12px 0 0;color:var(--g-dim);font-size:clamp(12px,1.6vw,14px);letter-spacing:.06em}
@@ -105,7 +110,8 @@ h3{margin:0;color:var(--g);font:700 14px/1.35 var(--mono);letter-spacing:.03em}
 .end a.txt:hover{color:var(--g)}
 
 @media (max-width:720px){
-  .head{grid-template-columns:1fr}
+  .head{grid-template-columns:1fr;grid-template-rows:none}
+  .portrait{grid-row:auto;width:150px}
   .skills div{grid-template-columns:1fr;gap:2px}
   .history li{grid-template-columns:1fr}
   .history .when{text-align:left}
@@ -116,7 +122,7 @@ h3{margin:0;color:var(--g);font:700 14px/1.35 var(--mono);letter-spacing:.03em}
 /* Printing the page gives a clean black-on-white copy */
 @media print{
   html,body{background:#fff;color:#000}
-  body::after,.top,.end,.role::after{display:none}
+  body::after,.top,.end,.role::after,.portrait{display:none}
   .sheet{padding:0;max-width:none}
   h1{color:#000;text-shadow:none;font-size:40px}
   h2{background:none;border-left-color:#000;color:#000;padding:4px 8px}
@@ -142,6 +148,10 @@ h3{margin:0;color:var(--g);font:700 14px/1.35 var(--mono);letter-spacing:.03em}
   <p class="meta">// LAST_UPDATED: 2026-11-05 // REVISION: 2026.4 // BLANCHARD, OK</p>
 
   <div class="head">
+    <figure class="portrait">
+      <canvas id="pdots" role="img" aria-label="Portrait of Jason Flick, drawn in moving dots"></canvas>
+      <figcaption>[PORTRAIT.MP4 // LIVE]</figcaption>
+    </figure>
     <div>
       <h1 id="name">JASON FLICK</h1>
       <p class="role">&lt; INTERACTIVE MEDIA DEVELOPER / CCO / DESIGNER &gt;</p>
@@ -272,6 +282,77 @@ h3{margin:0;color:var(--g);font:700 14px/1.35 var(--mono);letter-spacing:.03em}
     }, { threshold: 0.8 });
     document.querySelectorAll('h2.code').forEach(function (h) { io.observe(h); });
   }
+
+  /* The portrait: the hub's intro clip of Jason (media/intro.mp4), cropped to a 3:4 window round
+     his head and played as halftone dots in the page's green. Each frame the clip is shrunk to one
+     pixel per dot; a dot's size follows that pixel's brightness. The dots fly in from scattered
+     to start, spring back to their places, and part around the cursor. The clip only plays
+     while the portrait is on screen; with reduced motion it holds one frame. */
+  (function () {
+    var cv = document.getElementById('pdots');
+    if (!cv) return;
+    var g = cv.getContext('2d'), off = document.createElement('canvas'), oc = off.getContext('2d', { willReadFrequently: true });
+    var vid = document.createElement('video');
+    var CROP = [0.3, 0.03, 0.7, 0.97], FLOOR = 0.09;
+    var W = 0, H = 0, step = 5, cols = 0, rows = 0, n = 0, X, Y, HX, HY, VX, VY, S, ready = false, onScreen = true;
+    var ptr = { x: -1e4, y: -1e4, on: false };
+    vid.muted = true; vid.loop = true; vid.playsInline = true; vid.setAttribute('playsinline', ''); vid.preload = 'auto';
+    vid.src = '../media/intro.mp4';
+    function layout() {
+      var r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (!r.width) return;
+      W = r.width; H = r.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      step = Math.max(3.6, W / 48); cols = Math.floor(W / step); rows = Math.floor(H / (step * 0.87));
+      off.width = cols; off.height = rows; n = cols * rows;
+      X = new Float32Array(n); Y = new Float32Array(n); HX = new Float32Array(n); HY = new Float32Array(n);
+      VX = new Float32Array(n); VY = new Float32Array(n); S = new Float32Array(n);
+      for (var j = 0; j < rows; j++) for (var i = 0; i < cols; i++) {   // a hex-offset grid, like a halftone screen
+        var k = j * cols + i;
+        HX[k] = (i + 0.5 + (j % 2) * 0.5) * (W / (cols + 0.5)); HY[k] = (j + 0.5) * (H / rows);
+        X[k] = reduce ? HX[k] : Math.random() * W; Y[k] = reduce ? HY[k] : Math.random() * H;   // scattered, to fly in
+      }
+    }
+    function frame() {
+      requestAnimationFrame(frame);
+      if (!ready || !onScreen || !n) return;
+      var vw = vid.videoWidth, vh = vid.videoHeight;
+      oc.drawImage(vid, CROP[0] * vw, CROP[1] * vh, (CROP[2] - CROP[0]) * vw, (CROP[3] - CROP[1]) * vh, 0, 0, cols, rows);
+      var d = oc.getImageData(0, 0, cols, rows).data, maxR = step * 0.5, R = 34, R2 = R * R;
+      g.clearRect(0, 0, W, H);
+      g.fillStyle = '#7dffb0';
+      g.beginPath();
+      for (var k = 0; k < n; k++) {
+        var o = k * 4, lum = (0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]) / 255, v = (lum - FLOOR) / (1 - FLOOR);
+        S[k] += ((v > 0 ? maxR * Math.pow(v, 0.85) : 0) - S[k]) * 0.35;
+        var hx = HX[k], hy = HY[k];
+        if (ptr.on) {                          // part around the cursor
+          var dx = hx - ptr.x, dy = hy - ptr.y, d2 = dx * dx + dy * dy;
+          if (d2 < R2) { var dd = Math.sqrt(d2) + 0.01, f = (1 - dd / R); f *= f * 16; hx += dx / dd * f; hy += dy / dd * f; }
+        }
+        VX[k] = (VX[k] + (hx - X[k]) * 0.07) * 0.8; VY[k] = (VY[k] + (hy - Y[k]) * 0.07) * 0.8;
+        X[k] += VX[k]; Y[k] += VY[k];
+        var r = S[k];
+        if (r > 0.3) { g.moveTo(X[k] + r, Y[k]); g.arc(X[k], Y[k], r, 0, 6.283); }
+      }
+      g.fill();
+    }
+    vid.addEventListener('loadeddata', function () {
+      ready = true;
+      if (reduce) { vid.currentTime = 2; } else vid.play().catch(function () {});
+    }, { once: true });
+    cv.addEventListener('pointermove', function (e) { var r = cv.getBoundingClientRect(); ptr.x = e.clientX - r.left; ptr.y = e.clientY - r.top; ptr.on = !reduce; });
+    cv.addEventListener('pointerleave', function () { ptr.on = false; });
+    if ('IntersectionObserver' in window) {    // only play while it can be seen
+      new IntersectionObserver(function (es) {
+        onScreen = es[0].isIntersecting;
+        if (!reduce && ready) { if (onScreen) vid.play().catch(function () {}); else vid.pause(); }
+      }).observe(cv);
+    }
+    var rt = 0;
+    window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(layout, 150); });
+    layout();
+    requestAnimationFrame(frame);
+  })();
 })();
 </script>
 </body>
