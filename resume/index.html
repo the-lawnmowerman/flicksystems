@@ -110,8 +110,15 @@ h3{margin:0;color:var(--g);font:700 14px/1.35 var(--mono);letter-spacing:.03em}
 .end a.txt:hover{color:var(--g)}
 
 @media (max-width:720px){
-  .head{grid-template-columns:1fr;grid-template-rows:none}
-  .portrait{grid-row:auto;width:150px}
+  /* on phones the header becomes a profile card: portrait on the left, name and role beside it
+     (the name breaks onto two lines), and the contact details full width underneath */
+  .head{grid-template-columns:clamp(96px,30vw,128px) 1fr;grid-template-rows:none;gap:16px 16px;align-items:center}
+  .portrait{grid-row:1;grid-column:1;width:100%;align-self:center}
+  .portrait figcaption{display:none}
+  .head > div{grid-column:2;grid-row:1}
+  .head .contact{grid-column:1 / -1;grid-row:2}
+  h1{font-size:clamp(38px,12vw,56px)}
+  .role{margin-top:8px;font-size:11px;letter-spacing:.04em}
   .skills div{grid-template-columns:1fr;gap:2px}
   .history li{grid-template-columns:1fr}
   .history .when{text-align:left}
